@@ -346,8 +346,13 @@ void TextEdit::onHoverTimeout()
             m_popup->hidePopup();
         return;
     }
-    if (!m_hoveredWord.isEmpty())
-        showSpellCheckAt(m_hoverPos);
+    if (!m_hoveredWord.isEmpty()) {
+        QPoint localPos = viewport()->mapFromGlobal(QCursor::pos());
+        QString w;
+        QTextCursor c;
+        if (viewport()->rect().contains(localPos) && findMisspelledAt(localPos, w, c) && w == m_hoveredWord)
+            showSpellCheckAt(localPos);
+    }
 }
 
 void TextEdit::onCloseTimeout()
@@ -384,6 +389,17 @@ void TextEdit::focusOutEvent(QFocusEvent *e)
     QTextEdit::focusOutEvent(e);
     if (m_popup && !m_popup->isMouseOver())
         m_popup->hidePopup();
+}
+
+void TextEdit::leaveEvent(QEvent *e)
+{
+    QTextEdit::leaveEvent(e);
+    m_hoverTimer->stop();
+    m_hoveredWord.clear();
+    if (m_popup && m_popup->isVisible() && m_mode == SuggestionPopup::PopupMode::SpellCheck
+        && !m_popup->isMouseOver() && !m_closeTimer->isActive()) {
+        m_closeTimer->start(400);
+    }
 }
 
 void TextEdit::showEvent(QShowEvent *e)
@@ -437,7 +453,12 @@ QString TextEdit::wordAt(const QPoint &pos, QTextCursor *cursorOut) const
 
 bool TextEdit::findMisspelledAt(const QPoint &pos, QString &wordOut, QTextCursor &cursorOut) const
 {
-    if (!m_highlighter)
+    if (!m_highlighter || !viewport()->rect().contains(pos))
+        return false;
+
+    const QPoint docPos(pos.x() + horizontalScrollBar()->value(),
+                        pos.y() + verticalScrollBar()->value());
+    if (document()->documentLayout()->hitTest(docPos, Qt::ExactHit) < 0)
         return false;
 
     QTextCursor c = cursorForPosition(pos);
@@ -450,6 +471,14 @@ bool TextEdit::findMisspelledAt(const QPoint &pos, QString &wordOut, QTextCursor
     for (const auto &range : block.layout()->formats()) {
         if (range.format.underlineStyle() == QTextCharFormat::WaveUnderline) {
             if (posInBlock >= range.start && posInBlock <= range.start + range.length) {
+                QTextCursor startCur(block);
+                startCur.setPosition(block.position() + range.start);
+                QTextCursor endCur(block);
+                endCur.setPosition(block.position() + range.start + range.length);
+                QRect wordRect = cursorRect(startCur).united(cursorRect(endCur)).adjusted(-2, -2, 2, 2);
+                if (!wordRect.contains(pos))
+                    continue;
+
                 wordOut = block.text().mid(range.start, range.length);
                 cursorOut = QTextCursor(block);
                 cursorOut.setPosition(block.position() + range.start);

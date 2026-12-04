@@ -55,6 +55,7 @@ protected:
     void contextMenuEvent(QContextMenuEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
     void focusOutEvent(QFocusEvent *e) override;
+    void leaveEvent(QEvent *e) override;
     void showEvent(QShowEvent *e) override;
     bool eventFilter(QObject *obj, QEvent *e) override;
 

@@ -7,6 +7,37 @@ TextHighlighter::TextHighlighter(QTextDocument *document,
     : QSyntaxHighlighter(document), m_spellChecker(checker) {
   m_misspelledFormat.setUnderlineStyle(QTextCharFormat::WaveUnderline);
   m_misspelledFormat.setUnderlineColor(QColor(239, 68, 68)); // Clean vivid red
+
+  if (document) {
+    connect(document, &QTextDocument::contentsChange, this,
+            [this](int position, int charsRemoved, int charsAdded) {
+              int prevCursorDocPos = -1;
+              if (m_cursorBlockNumber >= 0 && this->document()) {
+                const QTextBlock b =
+                    this->document()->findBlockByNumber(m_cursorBlockNumber);
+                if (b.isValid())
+                  prevCursorDocPos = b.position() + m_cursorPositionInBlock;
+              }
+
+              m_pendingEditCursorPos = -1;
+              if (charsAdded == 1 && charsRemoved == 0) {
+                const QChar ch = this->document()->characterAt(position);
+                if (ch.isLetter() || ch == '\'') {
+                  m_activelyTyping = true;
+                  m_pendingEditCursorPos = position + 1;
+                  return;
+                }
+              } else if (charsRemoved == 1 && charsAdded == 0) {
+                m_activelyTyping = true;
+                // Backspace removes before the cursor (cursor moves to position);
+                // Delete removes at the cursor (cursor position does not change).
+                if (prevCursorDocPos > position)
+                  m_pendingEditCursorPos = position;
+                return;
+              }
+              m_activelyTyping = false;
+            });
+  }
 }
 
 void TextHighlighter::highlightBlock(const QString &text) {
@@ -38,11 +69,10 @@ void TextHighlighter::highlightBlock(const QString &text) {
 
     const int wordLen = i - start;
     if (wordLen >= 2) {
-      // If the cursor is currently inside or at the end of this word, and no
-      // non-alphabetical character has been typed after it yet (i == length),
-      // the user is still actively typing it. Skip spellchecking so words are
-      // only underlined once a non-alphabetical character is typed.
-      if (cursorPos >= start && cursorPos <= i && i == length) {
+      // While the user is actively typing or editing a word, skip spellchecking
+      // until they finish the word or navigate away. Once finished/underlined,
+      // moving the caret back onto the word keeps the underline visible.
+      if (m_activelyTyping && cursorPos >= start && cursorPos <= i) {
         start = i + 1;
         continue;
       }
@@ -153,6 +183,20 @@ bool TextHighlighter::isIgnoredOnce(int blockNumber,
 }
 
 void TextHighlighter::setCursorPosition(int blockNumber, int positionInBlock) {
+  int docPos = -1;
+  if (document()) {
+    const QTextBlock b = document()->findBlockByNumber(blockNumber);
+    if (b.isValid())
+      docPos = b.position() + positionInBlock;
+  }
+
+  if (m_pendingEditCursorPos >= 0 && docPos == m_pendingEditCursorPos) {
+    m_pendingEditCursorPos = -1;
+  } else {
+    m_pendingEditCursorPos = -1;
+    m_activelyTyping = false;
+  }
+
   int prevBlock = m_cursorBlockNumber;
   m_cursorBlockNumber = blockNumber;
   m_cursorPositionInBlock = positionInBlock;
