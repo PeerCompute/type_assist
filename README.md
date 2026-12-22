@@ -4,7 +4,8 @@ A C++ based text assistance system providing **word autocomplete and spell corre
 
 ### Features
 
-* Word autocomplete using **Trie**
+* Word autocomplete using an **N-gram Trie** (trigram → bigram → unigram), trained from `corpus.txt`
+* Next-word prediction after a space / backspace, prefix completion while typing
 * Spell checking and correction
 * **N-gram inverted index** for candidate generation
 * **Levenshtein distance** for ranking

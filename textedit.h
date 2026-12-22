@@ -67,6 +67,8 @@ private slots:
 
 private:
     QString extractPrefix() const;
+    bool suggestionContext(QString &context, QString &prefix) const;
+    void learnTypedWord();
     QString wordAt(const QPoint &pos, QTextCursor *cursorOut = nullptr) const;
     bool findMisspelledAt(const QPoint &pos, QString &wordOut, QTextCursor &cursorOut) const;
     void updateAutocomplete();
@@ -86,6 +88,9 @@ private:
     QString m_hoveredWord;
 
     QString m_prefix;
+    bool m_nextWordMode = false;     // popup shows next-word (not completion) suggestions
+    int m_lastLearnedEnd = -1;       // avoids learning a word twice (space, backspace, space)
+    QString m_lastLearnedWord;
     QString m_misspelledWord;
     QTextCursor m_misspelledCursor;
     SuggestionPopup::PopupMode m_mode = SuggestionPopup::PopupMode::Autocomplete;

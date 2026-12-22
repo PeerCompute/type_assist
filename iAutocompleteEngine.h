@@ -8,7 +8,7 @@ class IAutocompleteEngine {
 public:
     virtual ~IAutocompleteEngine() = default;
 
-    // Move one step down the Trie for this letter (always lower-case a-z)
+    // Move one letter forward (always lower-case a-z)
     virtual void processInput(char ch) = 0;
 
     // Move one step back up (backspace)
@@ -16,6 +16,11 @@ public:
 
     // Go back to the root (word finished or cursor moved)
     virtual void resetToRoot() = 0;
+
+    // N-gram engines: the current sentence up to the cursor (ends with the
+    // letters being typed, or with a space when predicting the next word).
+    // Engines that only use the character interface can ignore this.
+    virtual void setContext(const std::string& /*textBeforeCursor*/) {}
 
     // Top-K words for the current position, as strings
     virtual std::vector<std::string> getSuggestions() = 0;

@@ -6,6 +6,8 @@
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QFileInfo>
+#include <QFile>
+#include <QCoreApplication>
 #include <QTextEdit>
 #include <QTextDocument>
 #include <QCloseEvent>
@@ -31,14 +33,19 @@ MainWindow::MainWindow(QWidget *parent)
 {
     ui->setupUi(this);
 
-    // Autocomplete engine
+    // Autocomplete engine (N-gram model trained from corpus.txt:
+    // working directory first, then next to the executable)
+    QString corpusPath = "corpus.txt";
+    if (!QFile::exists(corpusPath))
+        corpusPath = QCoreApplication::applicationDirPath() + "/corpus.txt";
+
     static AutocompleteEngineAdapter ac;
-    if (ac.initialize("dictionary.txt", "frequencies.txt")) {
+    if (ac.initialize(corpusPath.toStdString())) {
         ui->editor->setAutocompleteEngine(&ac);
         statusBar()->showMessage("Autocomplete engine loaded.", 3500);
     } else {
         statusBar()->showMessage(
-            "Failed to load autocomplete dictionary.", 5000);
+            "Failed to load autocomplete corpus (corpus.txt).", 5000);
     }
 
     // Spell checker

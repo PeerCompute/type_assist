@@ -1,32 +1,34 @@
 #ifndef AUTOCOMPLETE_H
 #define AUTOCOMPLETE_H
 
-#include "trie.h"
-#include "frequencyMap.h"
-#include "wordTable.h"
-
 #include <string>
 #include <vector>
+#include <utility>
 
-class Autocomplete {
+#include "wordTable.h"
+#include "NGramTrie.h"
+
+using namespace std;
+
+class Autocomplete
+{
 private:
-    Trie trie;
-    FrequencyMap frequencyMap;
+
     WordTable wordTable;
-    bool topKReady = false;
+    NGramTrie ngramTrie;
+
+    vector<string> tokenize(const string& text) const;
 
 public:
-    bool loadDictionary(const std::string& filename);
-    void recordWord(const std::string& word);
-    bool loadFrequencies(const std::string& filename);
-    bool saveFrequencies(const std::string& filename) const;
-    void rebuildTopK();
 
-    int getFrequency(const std::string& word) const;
-    std::vector<std::string> getTopKSuggestions(const std::string& prefix);
-    std::vector<std::string> getTopKSuggestionsAtNode(const TrieNode* node) const;
+    bool trainFromFile(const string& filename);
 
-    Trie& getTrie();
+    vector<pair<string, int>> getSuggestions(
+        const string& input,
+        int k = 3
+    ) const;
+
+    void learnFromCompletedInput(const string& input);
 };
 
 #endif

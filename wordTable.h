@@ -5,16 +5,21 @@
 #include <unordered_map>
 #include <vector>
 
-class WordTable {
+using namespace std;
+
+// Maps words <-> integer ids. Ids start at 1 (0 is never used).
+class WordTable
+{
 private:
-    std::unordered_map<std::string, int> wordToId;
-    std::vector<std::string> idToWord;
+    unordered_map<string, int> wordToId;
+    vector<string> idToWord;
 
 public:
-    int getOrCreateId(const std::string& word);
-    int getId(const std::string& word) const;
-    std::string getWord(int id) const;
-    const std::vector<std::string>& getAllWords() const;
+    int addWord(const string& word);          // returns existing id or creates one
+    int getId(const string& word) const;      // -1 if the word is unknown
+    string getWord(int id) const;             // "" if the id is invalid
+    bool contains(const string& word) const;
+    int size() const;
 };
 
 #endif

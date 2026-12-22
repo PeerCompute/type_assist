@@ -1,49 +1,53 @@
-
 #include "AutocompleteEngineAdapter.h"
+#include "Autocomplete.h"
 
 #include <cctype>
-#include <fstream>
 
-bool AutocompleteEngineAdapter::initialize(
-    const std::string& dictionaryFile,
-    const std::string& frequencyFile)
+namespace {
+std::string lowerAscii(std::string s)
 {
-    frequencyFilePath = frequencyFile;
+    for (char& ch : s)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return s;
+}
 
-    if (!engine.loadDictionary(dictionaryFile)) {
+bool allLetters(const std::string& s)
+{
+    if (s.empty())
+        return false;
+    for (char ch : s) {
+        if (ch < 'a' || ch > 'z')
+            return false;
+    }
+    return true;
+}
+}
+
+AutocompleteEngineAdapter::AutocompleteEngineAdapter() = default;
+AutocompleteEngineAdapter::~AutocompleteEngineAdapter() = default;
+
+bool AutocompleteEngineAdapter::initialize(const std::string& corpusFile)
+{
+    engine = std::make_unique<Autocomplete>();
+
+    if (!engine->trainFromFile(corpusFile)) {
+        engine.reset();
         return false;
     }
-
-    // Allow the program to start if the frequency file does not exist yet.
-    std::ifstream file(frequencyFile);
-
-    if (file.good()) {
-        file.close();
-
-        if (!engine.loadFrequencies(frequencyFile)) {
-            return false;
-        }
-    }
-
-    engine.rebuildTopK();
     return true;
 }
 
 void AutocompleteEngineAdapter::processInput(char ch)
 {
-    ch = static_cast<char>(
-        std::tolower(static_cast<unsigned char>(ch)));
-
-    if (ch >= 'a' && ch <= 'z') {
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (ch >= 'a' && ch <= 'z')
         prefix += ch;
-    }
 }
 
 void AutocompleteEngineAdapter::moveBack()
 {
-    if (!prefix.empty()) {
+    if (!prefix.empty())
         prefix.pop_back();
-    }
 }
 
 void AutocompleteEngineAdapter::resetToRoot()
@@ -51,52 +55,59 @@ void AutocompleteEngineAdapter::resetToRoot()
     prefix.clear();
 }
 
-std::vector<std::string>
-AutocompleteEngineAdapter::getSuggestions()
+void AutocompleteEngineAdapter::setContext(const std::string& textBeforeCursor)
 {
-    return engine.getTopKSuggestions(prefix);
+    context = textBeforeCursor;
 }
 
-void AutocompleteEngineAdapter::updateFrequency(
-    const std::string& word)
+std::vector<std::string> AutocompleteEngineAdapter::getSuggestions()
 {
-    engine.recordWord(word);
-    engine.saveFrequencies(frequencyFilePath);
+    std::vector<std::string> out;
+    if (!engine)
+        return out;
+
+    const std::string& input = context.empty() ? prefix : context;
+    if (input.empty())
+        return out;
+
+    // Trigram -> bigram -> unigram backoff happens inside the model.
+    for (const auto& s : engine->getSuggestions(input, 3))
+        out.push_back(s.first);
+    return out;
 }
 
-void AutocompleteEngineAdapter::addWord(
-    const std::string& word)
+// A word was completed (typed + space/punctuation, or picked from the popup).
+// The context set by the editor ends with the letters of that word (or with a
+// space when it was picked in next-word mode).
+void AutocompleteEngineAdapter::updateFrequency(const std::string& word)
 {
-    std::string normalized = word;
-
-    // Convert the word to lowercase.
-    for (char& ch : normalized) {
-        ch = static_cast<char>(
-            std::tolower(static_cast<unsigned char>(ch)));
-    }
-
-    // Accept only non-empty words containing a-z.
-    if (normalized.empty()) {
+    if (!engine)
         return;
-    }
 
-    for (char ch : normalized) {
-        if (ch < 'a' || ch > 'z') {
-            return;
-        }
-    }
-
-    // Append the new word to the dictionary file.
-    std::ofstream file(dictionaryFilePath, std::ios::app);
-
-    if (!file.is_open()) {
+    const std::string w = lowerAscii(word);
+    if (!allLetters(w))
         return;
-    }
 
-    file << normalized << '\n';
-    file.close();
+    std::string before = context;
 
-    // Reload the dictionary so the word becomes available immediately.
-    engine.loadDictionary(dictionaryFilePath);
-    engine.rebuildTopK();
+    // Drop the partly typed word at the end of the context.
+    while (!before.empty() &&
+           std::isalpha(static_cast<unsigned char>(before.back())))
+        before.pop_back();
+
+    // The model treats a trailing space as "the last word is complete".
+    engine->learnFromCompletedInput(before + w + " ");
+}
+
+// The user added a word to the dictionary: make it completable too.
+void AutocompleteEngineAdapter::addWord(const std::string& word)
+{
+    if (!engine)
+        return;
+
+    const std::string w = lowerAscii(word);
+    if (!allLetters(w))
+        return;
+
+    engine->learnFromCompletedInput(w + " ");
 }

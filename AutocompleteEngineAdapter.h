@@ -1,27 +1,33 @@
-
 #ifndef AUTOCOMPLETE_ENGINE_ADAPTER_H
 #define AUTOCOMPLETE_ENGINE_ADAPTER_H
 
 #include "iAutocompleteEngine.h"
-#include "Autocomplete.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
+class Autocomplete;   // N-gram engine (Autocomplete.h, included in the .cpp)
+
+// Connects the editor (IAutocompleteEngine) to the N-gram autocomplete model.
 class AutocompleteEngineAdapter : public IAutocompleteEngine {
 private:
-    Autocomplete engine;
-    std::string prefix;
-    std::string frequencyFilePath;
-    std::string dictionaryFilePath;
+    std::unique_ptr<Autocomplete> engine;
+    std::string prefix;    // only used if no context was supplied
+    std::string context;   // sentence before the cursor
+
 public:
-    bool initialize(const std::string& dictionaryFile,
-                    const std::string& frequencyFile);
+    AutocompleteEngineAdapter();
+    ~AutocompleteEngineAdapter() override;
+
+    // Trains the model from a corpus text file (one sentence per line).
+    bool initialize(const std::string& corpusFile);
 
     void processInput(char ch) override;
     void moveBack() override;
     void resetToRoot() override;
 
+    void setContext(const std::string& textBeforeCursor) override;
     std::vector<std::string> getSuggestions() override;
 
     void updateFrequency(const std::string& word) override;

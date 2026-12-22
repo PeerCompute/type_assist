@@ -17,24 +17,6 @@
 #include <QFontMetrics>
 
 
-namespace {
-bool feedEngine(IAutocompleteEngine *engine, const QString &prefix)
-{
-    engine->resetToRoot();
-    const QString low = prefix.toLower();
-    if (low.isEmpty())
-        return false;
-    for (QChar c : low) {
-        if (c.unicode() < 'a' || c.unicode() > 'z')
-            return false;
-    }
-    for (QChar c : low) {
-        engine->processInput(c.toLatin1());
-    }
-    return true;
-}
-}
-
 TextEdit::TextEdit(QWidget *parent)
     : QTextEdit(parent),
       m_popup(new SuggestionPopup(this)),
@@ -166,8 +148,10 @@ void TextEdit::setSpellChecker(ISpellChecker *checker)
 
 std::vector<std::string> TextEdit::getSuggestions()
 {
-    if (!m_autoEngine || !feedEngine(m_autoEngine, extractPrefix()))
+    QString context, prefix;
+    if (!m_autoEngine || !suggestionContext(context, prefix))
         return {};
+    m_autoEngine->setContext(context.toStdString());
     return m_autoEngine->getSuggestions();
 }
 
@@ -272,18 +256,38 @@ void TextEdit::keyPressEvent(QKeyEvent *e)
         }
     }
 
-    if (m_popup->isVisible() && m_popup->handleKey(e))
-        return;
-
     const int key = e->key();
 
+    if (m_popup->isVisible()) {
+        // Next-word suggestions appear after every space, so Enter must keep
+        // inserting a newline there (Tab still accepts the suggestion).
+        if (m_mode == SuggestionPopup::PopupMode::Autocomplete && m_nextWordMode &&
+            (key == Qt::Key_Return || key == Qt::Key_Enter))
+            m_popup->hidePopup();
+        else if (m_popup->handleKey(e))
+            return;
+    }
+
+    // A word is finished by space / punctuation / Enter: learn it before the
+    // key is inserted (the prefix is still in front of the cursor).
+    if (!(e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier))) {
+        const QString t = e->text();
+        const bool boundary =
+            key == Qt::Key_Return || key == Qt::Key_Enter ||
+            (!t.isEmpty() && (t[0].isSpace() || t[0].isPunct()));
+        if (boundary)
+            learnTypedWord();
+    }
 
     QTextEdit::keyPressEvent(e);
 
     if (key == Qt::Key_Shift || key == Qt::Key_Control || key == Qt::Key_Alt || key == Qt::Key_Meta || key == Qt::Key_CapsLock)
         return;
 
-    if (key == Qt::Key_Backspace || key == Qt::Key_Delete || (!e->text().isEmpty() && e->text()[0].isLetter())) {
+    // Letters / backspace: completions of the typed prefix.
+    // Space (or backspacing to a space): next word from the bigram / trigram.
+    if (key == Qt::Key_Backspace || key == Qt::Key_Delete || key == Qt::Key_Space ||
+        (!e->text().isEmpty() && e->text()[0].isLetter())) {
         updateAutocomplete();
     } else {
         m_popup->hidePopup();
@@ -430,11 +434,23 @@ void TextEdit::onSuggestionChosen(const QString &w)
         QString rep = w;
         if (!m_prefix.isEmpty() && m_prefix[0].isUpper() && !rep.isEmpty())
             rep[0] = rep[0].toUpper();
-        c.insertText(rep);
+
+        // Add a space so the next-word suggestions can follow straight away.
+        const QTextBlock blk = c.block();
+        const int after = c.selectionEnd() - blk.position();
+        const bool spaceFollows = after < blk.text().size() && blk.text()[after].isSpace();
+        QString inserted = rep;
+        if (!spaceFollows)
+            inserted += QLatin1Char(' ');
+        c.insertText(inserted);
+
         if (m_autoEngine) {
             m_autoEngine->updateFrequency(rep.toLower().toStdString());
             m_autoEngine->resetToRoot();
         }
+        // The popup is hidden right after this slot returns, so ask for the
+        // next-word suggestions once the event loop is back.
+        QTimer::singleShot(0, this, &TextEdit::updateAutocomplete);
     } else {
         m_misspelledCursor.insertText(w);
     }
@@ -500,13 +516,111 @@ QString TextEdit::extractPrefix() const
     return text.mid(i);
 }
 
+// Works out what the n-gram engine should be asked.
+// context: the current sentence up to the cursor (ends with the typed letters,
+//          or with a space when predicting the next word).
+// prefix:  the letters typed so far (empty in next-word mode).
+// Returns false when no suggestions should be shown.
+bool TextEdit::suggestionContext(QString &context, QString &prefix) const
+{
+    context.clear();
+    prefix.clear();
+
+    QTextCursor c = textCursor();
+    if (c.hasSelection())
+        return false;
+
+    const QString text = c.block().text();
+    const int pos = c.positionInBlock();
+
+    // Cursor in the middle of a word: no suggestions.
+    if (pos < text.size() && text[pos].isLetter())
+        return false;
+
+    QString before = text.left(pos);
+    if (before.isEmpty())
+        return false;
+
+    // Only the end of the line matters for a trigram model.
+    if (before.size() > 200)
+        before = before.right(200);
+
+    // A sentence end resets the context (the corpus is sentence based).
+    const int cut = qMax(before.lastIndexOf(QLatin1Char('.')),
+                    qMax(before.lastIndexOf(QLatin1Char('!')),
+                         before.lastIndexOf(QLatin1Char('?'))));
+    if (cut >= 0)
+        before = before.mid(cut + 1);
+
+    if (before.isEmpty())
+        return false;
+
+    auto isAscii = [](QChar ch) {
+        const ushort u = ch.unicode();
+        return (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z');
+    };
+
+    if (before[before.size() - 1].isSpace()) {
+        // Next-word mode: needs at least one previous word as context.
+        bool hasLetter = false;
+        for (const QChar ch : before) {
+            if (isAscii(ch)) {
+                hasLetter = true;
+                break;
+            }
+        }
+        if (!hasLetter)
+            return false;
+    } else {
+        // Prefix mode: the word being typed must be letters only.
+        int start = before.size();
+        while (start > 0 && !before[start - 1].isSpace())
+            --start;
+
+        const QString chunk = before.mid(start);
+        for (const QChar ch : chunk) {
+            if (!isAscii(ch))
+                return false;
+        }
+        prefix = chunk;
+    }
+
+    context = before;
+    return true;
+}
+
+// Teach the engine the word that is about to be finished (called on a
+// space / punctuation / Enter key, before the key is inserted).
+void TextEdit::learnTypedWord()
+{
+    QString context, prefix;
+    if (!m_autoEngine || !suggestionContext(context, prefix) || prefix.isEmpty())
+        return;
+
+    const QString word = prefix.toLower();
+    const int end = textCursor().position();
+
+    // Same word finished at the same place again (space, backspace, space).
+    if (end == m_lastLearnedEnd && word == m_lastLearnedWord)
+        return;
+
+    m_lastLearnedEnd = end;
+    m_lastLearnedWord = word;
+
+    m_autoEngine->setContext(context.toStdString());
+    m_autoEngine->updateFrequency(word.toStdString());
+}
+
 void TextEdit::updateAutocomplete()
 {
-    m_prefix = extractPrefix();
-    if (m_prefix.isEmpty() || !m_autoEngine || !feedEngine(m_autoEngine, m_prefix)) {
+    QString context, prefix;
+    if (!m_autoEngine || !suggestionContext(context, prefix)) {
+        m_prefix.clear();
         m_popup->hidePopup();
         return;
     }
+
+    m_prefix = prefix;
 
     if (window() && window()->isMinimized()) {
         m_popup->hidePopup();
@@ -519,9 +633,16 @@ void TextEdit::updateAutocomplete()
         return;
     }
 
+    m_autoEngine->setContext(context.toStdString());
+
+    const QString typed = prefix.toLower();
     QStringList list;
-    for (const auto &s : m_autoEngine->getSuggestions())
-        list << QString::fromStdString(s);
+    for (const auto &s : m_autoEngine->getSuggestions()) {
+        const QString w = QString::fromStdString(s);
+        if (!typed.isEmpty() && w == typed)
+            continue; // don't suggest what is already typed
+        list << w;
+    }
 
     if (list.isEmpty()) {
         m_popup->hidePopup();
@@ -529,6 +650,7 @@ void TextEdit::updateAutocomplete()
     }
 
     m_mode = SuggestionPopup::PopupMode::Autocomplete;
+    m_nextWordMode = prefix.isEmpty();
     QPoint globalPos = viewport()->mapToGlobal(cr.bottomLeft() + QPoint(0, 4));
     m_popup->showSuggestions(list, globalPos, m_mode, QString(), cr.height());
 }
